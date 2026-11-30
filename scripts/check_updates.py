@@ -188,7 +188,13 @@ def main():
     dvcd_rel    = get_latest_release(REPO_DE_VANCED)
     piko_rel    = get_latest_release(REPO_PIKO, include_prerelease=True)
     piko_nx_rel = get_latest_release(REPO_PIKO_NEWX)
-    hoodles_rel = get_latest_release(REPO_HOODLES)
+    # hoo-dles/morphe-patches was blocked by GitHub (ToS, 2026-11-18; DMCA filed 2026-03-05).
+    # No entry in apps.yaml uses this source, so a failure here must not stop the build.
+    try:
+        hoodles_rel = get_latest_release(REPO_HOODLES)
+    except Exception as e:
+        print(f"WARN: hoodles patches unavailable ({e}); skipping that source", flush=True)
+        hoodles_rel = {"tag_name": "unavailable", "assets": []}
 
     cli_tag     = cli_rel["tag_name"]
     mor_tag     = mor_rel["tag_name"]
@@ -205,6 +211,10 @@ def main():
     piko_mpp    = next((a for a in piko_rel["assets"]    if a["name"].endswith(".mpp")), None)
     piko_nx_mpp = next((a for a in piko_nx_rel["assets"] if a["name"].endswith(".mpp")), None)
     hoodles_mpp = next((a for a in hoodles_rel["assets"] if a["name"].endswith(".mpp")), None)
+    if not hoodles_mpp:
+        # Source is dead; substitute a harmless placeholder so the mandatory-asset
+        # check below passes and the artifact list keeps its shape.
+        hoodles_mpp = {"name": "patches-unavailable.mpp", "browser_download_url": ""}
 
     for label, asset in [("CLI jar", cli_jar), ("Morphe mpp", mor_mpp),
                          ("De-ReVanced mpp", drvr_mpp), ("De-Vanced mpp", dvcd_mpp),
@@ -221,6 +231,8 @@ def main():
     print(f"hoo-dles:         {hoodles_tag} ({hoodles_mpp['name']})")
 
     for asset in [cli_jar, mor_mpp, drvr_mpp, dvcd_mpp, piko_mpp, piko_nx_mpp, hoodles_mpp]:
+        if not asset.get("browser_download_url"):
+            continue
         if not os.path.exists(asset["name"]):
             download_file(asset["browser_download_url"], asset["name"])
 
