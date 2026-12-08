@@ -308,6 +308,17 @@ jobs:
                 echo "  WARNING: no base APK found inside ZIP — verifying outer file directly"
               fi
             fi
+            # Ground-truth ABIs of the BASE, captured before patching. Needed to
+            # tell "this app is pure Java" apart from "striplibs deleted every
+            # native library" — the latter installs but crashes instantly, and
+            # an empty output ABI list used to be treated as a valid universal
+            # build (that is how a libless Instagram APK shipped).
+            BASE_ABIS=$(unzip -l "$VERIFY_FILE" 2>/dev/null \
+              | grep -oE "lib/[a-zA-Z0-9_-]+/" \
+              | sed -E 's#lib/##; s#/##' \
+              | grep -E '^(arm64-v8a|armeabi-v7a|armeabi|x86_64|x86|mips64|mips)$' \
+              | sort -u | tr '\n' '+' | sed 's/+$//')
+            echo "  Base native libs: ${BASE_ABIS:-none (pure-Java)}"
             echo "  Verifying original signature..."
             if ! apksigner verify "$VERIFY_FILE"; then
               echo "  ERROR: apksigner verification failed for $KEY"
@@ -366,7 +377,8 @@ jobs:
             fi
 
             TMP_OUT="dist/.tmp_${KEY}.apk"
-            rm -f "$TMP_OUT"
+            PATCH_LOG="dist/.patch_${KEY}.log"
+            rm -f "$TMP_OUT" "$PATCH_LOG"
             echo "  Patching -> $TMP_OUT (using patches from source: $SRC)"
             if java -jar "$CLI" patch \
                 --continue-on-error \
@@ -377,7 +389,22 @@ jobs:
                 "${EXTRA_FLAGS[@]}" \
                 "${STRIP_FLAGS[@]}" \
                 -o "$TMP_OUT" \
-                "$APK_FILE"; then
+                "$APK_FILE" > "$PATCH_LOG" 2>&1; then
+              cat "$PATCH_LOG"
+
+              # A patch bundle can list a version as supported yet still match
+              # zero patches against it (prerelease bundles have shipped with
+              # every patch gated on a different build). "Applying 0 patches"
+              # means the CLI re-signed a STOCK app: nothing is patched, so
+              # publishing it is worse than publishing nothing.
+              APPLIED=$(grep -oE "Applying [0-9]+ patch" "$PATCH_LOG" | grep -oE "[0-9]+" | tail -1)
+              if [ -z "$APPLIED" ] || [ "$APPLIED" = "0" ]; then
+                echo "::warning::$KEY v${VER} — patch bundle applied ${APPLIED:-unknown} patches; refusing to publish an unpatched build"
+                rm -f "$TMP_OUT"
+                printf "| %s | \`%s\` | %s | ❌ 0 patches applied (bundle/version mismatch) |\n" "$KEY" "$VER" "$APK_SOURCE" >> "$SUMMARY_FILE"
+                continue
+              fi
+              echo "  Applied $APPLIED patches"
 
               # Ground-truth ABI check on the actual patched output. Source-site
               # "universal" labels (APKPure/Uptodown) often just mean "arch not
@@ -395,7 +422,16 @@ jobs:
                 | grep -E '^(arm64-v8a|armeabi-v7a|armeabi|x86_64|x86|mips64|mips)$' \
                 | sort -u)
 
-              if [ -z "$BUNDLED_ABIS" ]; then
+              if [ -z "$BUNDLED_ABIS" ] && [ -n "$BASE_ABIS" ]; then
+                # Base HAD native libs, output has none: the striplibs pass
+                # removed every one (base was e.g. armeabi-v7a-only while the
+                # target was arm64-v8a). Such an APK installs and then dies on
+                # launch — never publish it.
+                echo "::warning::$KEY v${VER} — base shipped ${BASE_ABIS} native libs but the patched APK has none (target ${TARGET_ARCH}); refusing to publish"
+                printf "| %s | \`%s\` | %s | ❌ native libs stripped to zero (base: %s) |\n" "$KEY" "$VER" "$APK_SOURCE" "$BASE_ABIS" >> "$SUMMARY_FILE"
+                rm -f "$TMP_OUT"
+                continue
+              elif [ -z "$BUNDLED_ABIS" ]; then
                 FINAL_ARCH="universal"
                 ARCH_OK=1
               elif [ "$TARGET_ARCH" = "universal" ]; then
@@ -413,6 +449,28 @@ jobs:
               if [ "$ARCH_OK" = "1" ]; then
                 OUT="dist/${KEY}-morphe-v${VER}-${FINAL_ARCH}-${TODAY}.apk"
                 mv "$TMP_OUT" "$OUT"
+
+                # Version-code normalisation. The Morphe manager stamps
+                # versionCode 2147483647 (INT_MAX) on everything it installs.
+                # Any APK built here with the real upstream version code is
+                # therefore a DOWNGRADE on a device that already has the app
+                # from the manager, and Android refuses it with
+                # INSTALL_FAILED_VERSION_DOWNGRADE until the user uninstalls —
+                # which loses app data. Bump every build to INT_MAX so it
+                # always installs in place, exactly like the manager does.
+                #
+                # codelib.py rewrites the binary-XML versionCode attribute and
+                # re-signs with the same keystore the CLI used. Only rewritten
+                # when the current code is below the target; a no-op otherwise.
+                python3 scripts/codelib.py \
+                  --apk "$OUT" \
+                  --version-code 2147483647 \
+                  --ks morphe.keystore \
+                  --alias Morphe \
+                  --ks-pass Morphe \
+                  --key-pass Morphe || {
+                    echo "::warning::$KEY v${VER} — versionCode normalisation failed; APK may refuse to install over an existing build"
+                  }
 
                 # A build "succeeding" only means the CLI exited 0 — it says
                 # nothing about whether the result actually installs. Verify

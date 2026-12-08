@@ -186,7 +186,11 @@ def main():
     mor_rel     = get_latest_release(REPO_MORPHE)
     drvr_rel    = get_latest_release(REPO_DE_REVANCED)
     dvcd_rel    = get_latest_release(REPO_DE_VANCED)
-    piko_rel    = get_latest_release(REPO_PIKO, include_prerelease=True)
+    # Piko: STABLE releases only. A prerelease bundle shipped a version list
+    # containing 456.0.0.53.78 while every patch inside it was gated on a
+    # different build, so the CLI applied 0 patches and published a re-signed
+    # STOCK Instagram. Stable v3.12.0 patches 456.0.0.53.78 with 71 patches.
+    piko_rel    = get_latest_release(REPO_PIKO, include_prerelease=False)
     piko_nx_rel = get_latest_release(REPO_PIKO_NEWX)
     # hoo-dles/morphe-patches was blocked by GitHub (ToS, 2026-11-18; DMCA filed 2026-03-05).
     # No entry in apps.yaml uses this source, so a failure here must not stop the build.
