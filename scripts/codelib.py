@@ -35,7 +35,9 @@ So the versionCode payload is at
     chunkStart + attributeStart + 16 + (index * attributeSize)
 and the index is the position of the attribute whose `name` string is
 "versionCode". Reading the string pool is what makes this reliable: matching on
-"some int of a plausible magnitude" picks up the wrong attribute.
+"some int of a plausible magnitude" picks up the wrong attribute. R8-shrunk
+manifests instead use a packed u32 name (high 16 bits = namespace flag) with the
+REAL value in rawValue and a small resource id in data -- handle both.
 
 After rewriting, re-sign with apksigner using the same keystore the patch CLI
 used, producing v1+v2+v3 signatures.
@@ -115,7 +117,11 @@ def find_version_code_payload(buf: bytes):
                 attr_start, attr_size, attr_count = struct.unpack_from("<HHH", buf, ext + 8)
                 if attr_size == 0:
                     attr_size = DEFAULT_ATTR_SIZE
-                attrs_base = ext + 8 + attr_start
+                # attributeStart is measured from the START of the ResXMLTree_attrExt
+                # struct (= ext), NOT from the end of the node header. Adding the
+                # 8-byte node header here lands 8 bytes into attribute[0] and every
+                # name resolves to the previous attribute's string.
+                attrs_base = ext + attr_start
                 for i in range(attr_count):
                     a = attrs_base + i * attr_size
                     if a + 20 > len(buf):
