@@ -1,4 +1,4 @@
-import os, requests, re, subprocess, sys, json
+import os, requests, re, subprocess, sys, json, time
 
 REPO_CLI         = "MorpheApp/morphe-cli"
 REPO_MORPHE      = "MorpheApp/morphe-patches"
@@ -47,17 +47,33 @@ def get_latest_release(repo, include_prerelease=False):
     rel["_used_prerelease"] = False
     return rel
 
-def download_file(url, filename):
+def download_file(url, filename, attempts=4):
     print(f"  Downloading {filename}...")
     headers = {"Accept": "application/octet-stream"}
     token = os.environ.get("GITHUB_TOKEN")
     if token:
         headers["Authorization"] = f"token {token}"
-    with requests.get(url, stream=True, headers=headers, allow_redirects=True) as r:
-        r.raise_for_status()
-        with open(filename, "wb") as f:
-            for chunk in r.iter_content(8192):
-                f.write(chunk)
+    last = None
+    for attempt in range(1, attempts + 1):
+        try:
+            with requests.get(url, stream=True, headers=headers, allow_redirects=True, timeout=300) as r:
+                r.raise_for_status()
+                with open(filename, "wb") as f:
+                    for chunk in r.iter_content(65536, decode_unicode=False):
+                        if chunk:
+                            f.write(chunk)
+            return
+        except (requests.exceptions.ChunkedEncodingError,
+                requests.exceptions.ConnectionError,
+                requests.exceptions.Timeout) as e:
+            last = e
+            print(f"  retry {attempt}/{attempts} after transfer error: {e}")
+            time.sleep(10 * attempt)
+    # last resort: let curl finish what requests could not
+    print("  falling back to curl --retry")
+    subprocess.run(["curl", "-fsSL", "--retry", "5", "--retry-all-errors",
+                    "--retry-delay", "10", "-H", "Accept: application/octet-stream",
+                    "-o", filename, url], check=True)
 
 def version_key(v):
     parts = []
