@@ -199,9 +199,23 @@ jobs:
             # Skips the whole mirror cascade — Nitro's camoufox fetch already
             # handles the Cloudflare-walled sources runners cannot touch.
             if [ "$USE_STAGED" = "true" ]; then
-              echo "  Downloading staged base for ${PKG}..."
-              GH_TOKEN="${{ secrets.GITHUB_TOKEN }}" gh release download bases -R "$GITHUB_REPOSITORY" -p "${PKG}-*" -D . 2>&1 || true
-              STAGED_FILE=$(find . -maxdepth 1 \( -name "${PKG}-*.apk" -o -name "${PKG}-*.xapk" -o -name "${PKG}-*.apkm" \) | head -1)
+              echo "  Downloading staged base for ${PKG} v${VER}..."
+              # Match the exact version. `-p "${PKG}-*"` pulls every staged
+              # generation and the following `head -1` then hands the patcher an
+              # OLD base, so every patch reports "incompatible" and the build
+              # yields 0 patches (youtube 21.30.216 picked over 21.35.448,
+              # 2026-12-14). The staging release keeps old bases by design.
+              rm -f "${PKG}"-* 2>/dev/null || true
+              GH_TOKEN="${{ secrets.GITHUB_TOKEN }}" gh release download bases -R "$GITHUB_REPOSITORY" \
+                -p "${PKG}-${VER}.*" -D . 2>&1 || true
+              STAGED_FILE=$(find . -maxdepth 1 \( -name "${PKG}-${VER}.apk" -o -name "${PKG}-${VER}.xapk" -o -name "${PKG}-${VER}.apkm" \) | head -1)
+              if [ -z "$STAGED_FILE" ]; then
+                # fall back to any staged generation so an odd naming scheme
+                # still works, but say so loudly
+                GH_TOKEN="${{ secrets.GITHUB_TOKEN }}" gh release download bases -R "$GITHUB_REPOSITORY" -p "${PKG}-*" -D . 2>&1 || true
+                STAGED_FILE=$(find . -maxdepth 1 \( -name "${PKG}-*.apk" -o -name "${PKG}-*.xapk" -o -name "${PKG}-*.apkm" \) | head -1)
+                [ -n "$STAGED_FILE" ] && echo "::warning::exact staged base for ${PKG} ${VER} missing — falling back to $STAGED_FILE"
+              fi
               if [ -n "$STAGED_FILE" ] && [ -s "$STAGED_FILE" ]; then
                 APK_FILE="$STAGED_FILE"
                 APK_SOURCE="staged"
