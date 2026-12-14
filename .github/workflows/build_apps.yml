@@ -1,11 +1,11 @@
 name: Build Morphe + De-ReVanced Apps
 
+# Fallback builder only. The primary builder is Doom (CachyOS) via its own
+# systemd timer; Nitro's callback cron fires this workflow when Doom has not
+# published anything new by the deadline. No push trigger and no in-workflow
+# schedule: both caused duplicate runs racing on the shared release and
+# "suspiciously fast success" no-ops.
 on:
-  push:
-    branches:
-      - master
-  schedule:
-    - cron: "0 6 */2 * *"   # Every 2 days at 06:00 UTC
   workflow_dispatch:
     inputs:
       app:
