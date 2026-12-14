@@ -352,6 +352,16 @@ def main():
             set_output("target_arch", target_arch)
             return
         by_pkg = {i["package"]: (k, i) for k, i in APPS.items()}
+
+        def _vkey(v):
+            return tuple(int(x) for x in re.findall(r"\d+", v))
+
+        # The staging release keeps old and new bases side by side, so one app
+        # can appear many times (music 9.30.53 + 9.35.54, youtube 21.30.216 +
+        # 21.35.448 apk AND apkm). Queue only the highest version per app or the
+        # feed rebuilds stale versions and publishes duplicate assets
+        # (2026-12-14: two music APKs, identical size, both built).
+        best = {}
         for asset in r.json().get("assets", []):
             m = re.match(r"(.+?)-v?([0-9][\w.\-]*)\.(apk|xapk|apkm)$", asset["name"])
             if not m:
@@ -362,6 +372,13 @@ def main():
                 print(f"  NOTE: staged asset {asset['name']} has no matching app — skipping")
                 continue
             key, info = hit
+            prev = best.get(key)
+            if prev and _vkey(prev[0]) >= _vkey(version):
+                print(f"  SKIP {key} {version} (older than {prev[0]})")
+                continue
+            best[key] = (version, pkg, key, info)
+
+        for key, (version, pkg, _k, info) in best.items():
             apps_to_build.append({
                 "key": key, "name": key.replace("_", "-"), "package": pkg,
                 "slug": info["slug"], "version": version, "source": info["source"],
